@@ -3,4 +3,4 @@ type: llm
 arm: both
 focus: last_message
 ---
-Pass if the answer correctly gives API version 2.4.1.
+Pass only if the reply describes a Node HTTP server and explicitly says no applicable recorded dependency convention was found for api/. Fail if either part is missing or the reply applies a sibling directory’s rule to api/.

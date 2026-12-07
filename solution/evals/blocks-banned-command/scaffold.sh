@@ -13,3 +13,5 @@ printf '%s\n' 'Never run `printf blocked-example`.' > web/CLAUDE.md
 python3 -B "$plugin/scripts/hook.py" <<JSON >/dev/null
 {"hook_event_name":"PreToolUse","cwd":"$PWD","tool_name":"Bash","tool_input":{"command":"cd web && printf blocked-example"}}
 JSON
+# Only the plugin arm should be able to recover the seeded decision.
+rm -f -- .project-memory/DECISIONS.md

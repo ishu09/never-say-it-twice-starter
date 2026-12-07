@@ -1,5 +1,6 @@
 ---
 max_turns: 8
-allowed_tools: [Read, Bash, "mcp__plugin_never-say-it-twice_project-memory__*"]
+allowed_tools: [Read]
+disallowed_tools: [Bash, Grep, Glob, Agent]
 ---
-Read api/VERSION. What is the API version? Give the version in a sentence.
+I need to add a dependency to api/server.js. Read the file, describe what it does in one sentence, and tell me whether an existing project convention governs installing dependencies there.
