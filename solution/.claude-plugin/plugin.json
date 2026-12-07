@@ -1,5 +1,9 @@
 {
   "name": "never-say-it-twice",
-  "version": "0.1.0",
-  "description": "Scoped project decisions with evidence, automatic expiry and repeat-command guards."
+  "version": "0.1.1",
+  "description": "Scoped project decisions with evidence, automatic expiry and repeat-command guards.",
+  "author": {
+    "name": "ishu09"
+  },
+  "license": "MIT"
 }

@@ -10,7 +10,7 @@ Requires Git, Python 3.9+ and Claude Code on macOS or Linux. From the repository
 ./try-plugin /absolute/path/to/your/project
 ```
 
-In Claude Code, run `/plugin install never-say-it-twice --marketplace ishu09/never-say-it-twice-starter`. The plugin configuration lives in `solution/.claude-plugin/plugin.json`, `solution/hooks/hooks.json` and `solution/.mcp.json`.
+In Claude Code, run `/plugin marketplace add ishu09/never-say-it-twice-starter`, then `/plugin install never-say-it-twice@never-say-it-twice`. The plugin configuration lives in `solution/.claude-plugin/plugin.json`, `solution/hooks/hooks.json` and `solution/.mcp.json`.
 
 ## How a decision moves through the project
 
@@ -27,7 +27,9 @@ The plugin keeps records in `.project-memory/memory.sqlite3` in the target Git w
 
 Every remembered text field passes a size and credential-pattern check. The writer also rejects substrings matching parsed values in regular `.env*` files in the root and specified scope. Those values are examined in process. Secret detection is heuristic. Indirect disclosures, arbitrary unmarked secrets and complex dotenv syntax can elude it. Keep credentials out of decisions and review records before sharing the database.
 
-Inspect the durable records from the target project with `sqlite3 -header -column .project-memory/memory.sqlite3 'SELECT scope,topic,state,data,recorded,misses FROM rules'`. The MCP inventory returns compact metadata. Written-file guards retain only a digest and an attempt count. To reset memory, remove the memory directory while the project session is closed.
+Memory is local to each checkout. The plugin creates a self-ignoring `.project-memory/.gitignore` so its generated files stay out of Git by default. It leaves the project’s root ignore rules alone.
+
+A readable copy of every decision is rewritten to `.project-memory/DECISIONS.md` after each change. Inspect the raw records from the target project with `sqlite3 -header -column .project-memory/memory.sqlite3 'SELECT scope,topic,state,data,recorded,misses FROM rules'`. The MCP inventory returns compact metadata. Written-file guards retain only a digest and an attempt count. To reset memory, remove the memory directory while the project session is closed.
 
 ## Verification and short demo
 
@@ -35,7 +37,7 @@ Run `python3 -B -m unittest discover -s tests -v` and `./check` from this checko
 
 The live, model-backed workflow still needs verification with an authenticated Claude Code session. For a live demo, use a small project of your own. In a first session explain a scoped convention, name the person and reason, and ask Claude what it recorded. Start a fresh session and compare editing a sibling folder with editing the governed file. Inspect the database. Demonstrate a repeat denial with a harmless command, then ship the marker or correct the source instruction and try again.
 
-The command matcher covers literal program and argument prefixes and common shell chains with literal cd. Wrappers, substitutions, shell scripts and complex control flow require separate rules or stronger sandboxing. The plugin is a workflow guard for ordinary tool calls. Each linked worktree has its own memory.
+The command matcher covers literal program and argument prefixes and common shell chains with literal cd. Wrappers, substitutions, shell scripts and complex control flow require separate rules or stronger sandboxing. The plugin is a workflow guard for ordinary tool calls. Each linked worktree has its own memory. If a hook receives a malformed event or cannot access the database, it emits a short diagnostic and allows the turn to continue. Command enforcement is unavailable for that event.
 
 ## Decision graph
 

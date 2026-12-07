@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 from graph import FILTERS, query
-from memory import FIELDS, database, refresh, relative, root_for, save
+from memory import FIELDS, database, sync_markdown, refresh, relative, root_for, save
 
 ROOT = root_for(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
 DETAILS = {
@@ -60,11 +60,13 @@ def dispatch(request):
     db = database(ROOT)
     try:
         with db:
-            refresh(db, ROOT)
+            db.execute("BEGIN IMMEDIATE")
+            changed = refresh(db, ROOT)
             name = params["name"]
             if name == "remember":
                 save(db, ROOT, args)
                 refresh(db, ROOT)
+                changed = True
                 result = "Recorded"
             elif name == "decision_graph":
                 result = query(db, args)
@@ -74,9 +76,11 @@ def dispatch(request):
             elif name == "retire":
                 updated = db.execute("UPDATE rules SET state='retired' WHERE scope=? AND topic=?",
                                      (relative(args["scope"]),args["topic"]))
+                changed = changed or bool(updated.rowcount)
                 result = "Retired" if updated.rowcount else "No such decision"
             else:
                 raise ValueError("Unknown tool")
+            sync_markdown(db, ROOT, changed)
         return {"content": [{"type":"text", "text":json.dumps(result)}]}
     except (ValueError, KeyError, TypeError) as err:
         return {"content":[{"type":"text","text":str(err)}],"isError":True}

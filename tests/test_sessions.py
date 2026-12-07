@@ -118,3 +118,42 @@ class Sessions(unittest.TestCase):
         self.call("retire",dict(topic="deps",scope="web"))
         self.assertFalse(graph()["edges"])
         self.assertTrue(graph(state="retired")["edges"])
+
+    def test_readable_index_and_git_policy(self):
+        index = self.root / ".project-memory" / "DECISIONS.md"
+        self.call("remember", dict(self.rule, role="Build lead", until_file="released"))
+        snapshot = index.read_text()
+        for value in ("## Active", "Use pnpm", "Mira (Build lead)", "CI verifies", "user decision", "`web`", "released"):
+            self.assertIn(value, snapshot)
+        status = subprocess.check_output(["git","status","--porcelain"],cwd=self.root,text=True)
+        self.assertNotIn(".project-memory",status)
+        self.call("remember",dict(self.rule,decision="Use bun", until_file="released"))
+        index.unlink()
+        self.call("inventory",{})
+        self.assertIn("Use bun",index.read_text())
+        self.assertNotIn("Use pnpm",index.read_text())
+        (self.root/"released").touch()
+        self.call("inventory",{})
+        self.assertIn("## Expired",index.read_text())
+        self.call("retire",dict(topic="deps",scope="web"))
+        self.assertIn("## Retired",index.read_text())
+
+    def test_malformed_hook_fails_quietly(self):
+        result = subprocess.run([sys.executable,"-B",SCRIPTS/"hook.py"],input="{}",
+                                text=True,capture_output=True,check=True)
+        self.assertEqual(result.stdout,"")
+        self.assertNotIn("Traceback",result.stderr)
+
+    def test_locked_hook_skips_without_traceback(self):
+        import sqlite3
+        self.call("remember", self.rule)
+        db = sqlite3.connect(self.root / ".project-memory" / "memory.sqlite3")
+        self.addCleanup(db.close)
+        db.execute("BEGIN EXCLUSIVE")
+        event = dict(hook_event_name="UserPromptSubmit", cwd=str(self.root), prompt="hello")
+        result = subprocess.run([sys.executable, "-B", SCRIPTS / "hook.py"],
+                                input=json.dumps(event), text=True, capture_output=True,
+                                timeout=15, check=True)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("OperationalError", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)

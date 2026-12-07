@@ -2,7 +2,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from memory import active, commands, database, refresh, root_for, summary, written_guard
+from memory import active, commands, database, sync_markdown, refresh, root_for, summary, written_guard
 
 CAPTURE = ("Use the project-memory remember tool in this turn for durable agreements, corrections and "
            "verified recoveries. Paraphrase only non-sensitive facts. Use decision_graph for questions about provenance. Capture a role and original agreement date only when evidenced. Preserve the actual speaker, why and "
@@ -44,12 +44,12 @@ def handle(event):
         db = database(root)
         with db:
             db.execute("BEGIN IMMEDIATE")
-            refresh(db, root)
+            changed = refresh(db, root)
             command = info.get("command", "")
             text = event.get("prompt", "") or command or info.get("file_path", "")
             path = cwd / info.get("file_path", ".")
             if name == "UserPromptSubmit":
-                msg.append(CAPTURE)
+                msg.append("Save new project decisions, corrections, or verified fixes with remember before replying.")
                 # Use explicit existing paths from the request as additional scope evidence.
                 paths = [cwd / token.strip("`'\",:()") for token in text.split() if "/" in token]
             else:
@@ -80,6 +80,7 @@ def handle(event):
                         break
                 if "permissionDecision" in response:
                     break
+            sync_markdown(db, root, changed)
         db.close()
     if msg:
         response["additionalContext"] = "\n".join(msg)
@@ -89,5 +90,5 @@ def handle(event):
 if __name__ == "__main__":
     try:
         print(json.dumps(handle(json.load(sys.stdin))))
-    except ValueError:
-        print("Memory hook could not interpret this event.", file=sys.stderr)
+    except Exception as err:
+        print(f"Memory hook skipped ({type(err).__name__}).", file=sys.stderr)
