@@ -169,20 +169,42 @@ def active(db, root, path, text):
         yield row, data
 
 
-def commands(command, cwd):
-    # Quoted strings stay arguments. Track literal cd within common shell chains.
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
-    lexer.whitespace_split = True
+# Match quoted/escaped shell words before interpreting unquoted control operators.
+SHELL_TOKEN = re.compile(r"""#[^\n]*|(?:[^\s;&|()'"\\]|\\.|'(?:[^']*)'|"(?:\\.|[^"\\])*")+|&&|\|\||[;&|()\n]""")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*=")
+
+
+def commands(command, cwd, depth=0):
+    parents = []
     args = []
-    for token in [*lexer, ";"]:
-        if token in (";", "&&", "||", "|", "&"):
-            if args[:1] == ["cd"] and len(args) == 2:
-                cwd = (cwd / args[1]).resolve()
-            elif args:
-                yield cwd, args
-            args = []
-        else:
-            args.append(token)
+    end = 0
+    for match in SHELL_TOKEN.finditer(command + ";"):
+        if command[end:match.start()].strip():
+            return  # Unrecognised quoting or syntax.
+        end = match.end()
+        raw = match.group()
+        if raw.startswith("#"):
+            continue
+        if raw not in (";", "&&", "||", "|", "&", "(", ")", "\n"):
+            args.extend(shlex.split(raw))
+            continue
+        while args and ASSIGNMENT.match(args[0]):
+            args.pop(0)
+        if args[:1] in (["env"], ["/usr/bin/env"]):
+            args = args[1:]
+            while args and ASSIGNMENT.match(args[0]):
+                args.pop(0)
+        if args[:1] == ["cd"] and len(args) == 2:
+            cwd = (cwd / args[1]).resolve()
+        elif args:
+            yield cwd, args
+            if depth < 3 and args[0] in ("bash", "/bin/bash", "sh", "/bin/sh") and args[1:2] == ["-c"] and len(args) >= 3:
+                yield from commands(args[2], cwd, depth + 1)
+        args = []
+        if raw == "(":
+            parents.append(cwd)
+        elif raw == ")" and parents:
+            cwd = parents.pop()
 
 
 def summary(row, data):

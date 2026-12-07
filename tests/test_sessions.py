@@ -127,6 +127,11 @@ class Sessions(unittest.TestCase):
             self.assertIn(value, snapshot)
         status = subprocess.check_output(["git","status","--porcelain"],cwd=self.root,text=True)
         self.assertNotIn(".project-memory",status)
+        for suffix in ("-journal", "-wal", "-shm"):
+            (index.parent / ("memory.sqlite3" + suffix)).touch()
+        staged = subprocess.check_output(["git", "add", "-An"], cwd=self.root, text=True)
+        self.assertNotIn(".project-memory", staged)
+
         self.call("remember",dict(self.rule,decision="Use bun", until_file="released"))
         index.unlink()
         self.call("inventory",{})
@@ -157,3 +162,33 @@ class Sessions(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("OperationalError", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_scoped_recall_budget(self):
+        for i in range(12):
+            self.call("remember",dict(self.rule,topic=f"topic-{i}",decision=f"Convention {i}"))
+        for response in [self.pre("cd web && ls"), self.invoke("hook.py", dict(
+                hook_event_name="UserPromptSubmit", cwd=str(self.root/"web"), prompt="hello"))["hookSpecificOutput"]]:
+            context=response["additionalContext"]
+            self.assertEqual(context.count("Convention "),7)
+            self.assertIn("5 more decisions apply",context)
+            self.assertIn("inventory",context)
+
+    def test_old_specific_decision_wins_slot(self):
+        self.call("remember",dict(self.rule,scope="web/ui",decision="UI convention"))
+        for i in range(8):
+            self.call("remember",dict(self.rule,scope=".",topic=f"root-{i}",decision=f"Root {i}"))
+        self.assertTrue(self.pre("cd web/ui && ls")["additionalContext"].startswith("UI convention"))
+
+    def test_repeated_wrapped_commands(self):
+        for spelling in ["NODE_ENV=x npm install", "/usr/bin/env npm install",
+                         "env NODE_ENV=x npm install", "(npm install)", "bash -c 'npm install'"]:
+            with self.subTest(spelling=spelling):
+                # Distinct scopes give each spelling a fresh violation counter.
+                scope="case"+str(len(list(self.root.glob("case*"))))
+                (self.root/scope).mkdir()
+                self.call("remember",dict(self.rule,scope=scope))
+                command=f"cd {scope} && {spelling}"
+                self.assertNotIn("permissionDecision",self.pre(command))
+                self.assertEqual(self.pre(command)["permissionDecision"],"deny")
+                for harmless in ("npx npm install", "echo '(npm install)'", "echo done # ; npm install"):
+                    self.assertNotIn("permissionDecision",self.pre(f"cd {scope} && {harmless}"))

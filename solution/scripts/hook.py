@@ -64,22 +64,26 @@ def handle(event):
                         response.update(permissionDecision="deny", permissionDecisionReason=reason)
                     break
             paths += [p for p, _ in segments]
+            applicable = {}
+            attempted = set()
             for target in dict.fromkeys([path, *paths]):
                 for row, data in active(db, root, target, text):
                     line = summary(row, data)
-                    if line not in msg and len(msg) < 7:
-                        msg.append(line)
+                    key = (row["scope"], row["topic"])
+                    applicable[key] = (len(Path(row["scope"]).parts), row["recorded"], line)
                     prefix = data.get("forbid", "").split()
-                    if prefix and any(p == target and args[:len(prefix)] == prefix for p,args in segments):
+                    if key not in attempted and prefix and any(p == target and args[:len(prefix)] == prefix for p,args in segments):
+                        attempted.add(key)
                         db.execute("UPDATE rules SET misses=misses+1 WHERE topic=? AND scope=?",
                                    (row["topic"], row["scope"]))
                         if row["misses"] >= 1:
                             response.update(permissionDecision="deny", permissionDecisionReason=line)
                         else:
                             msg.append("First observed violation. Repeated attempts will be blocked.")
-                        break
-                if "permissionDecision" in response:
-                    break
+            ordered = sorted(applicable.values(), reverse=True)
+            msg.extend(line for _, _, line in ordered[:7])
+            if len(ordered) > 7:
+                msg.append(f"{len(ordered) - 7} more decisions apply. Use inventory to list topics or decision_graph for details.")
             sync_markdown(db, root, changed)
         db.close()
     if msg:

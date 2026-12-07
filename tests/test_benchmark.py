@@ -53,3 +53,9 @@ class Benchmark(unittest.TestCase):
             summary=(args.output/"summary.md").read_text()
             self.assertIn("| baseline | 0/2 | 1.0 | n/a | 20.0 | 40.0 |",summary)
             self.assertIn("| plugin | 2/2 |",summary)
+
+    def test_cli_error_details(self):
+        response = subprocess.CompletedProcess([],1,'{"api_error":"request_timeout","result":"Invalid model"}',"  diagnostic  ")
+        with patch.object(subprocess,"run",return_value=response):
+            with self.assertRaisesRegex(RuntimeError, r"exit 1.*request_timeout.*Invalid model.*stderr=diagnostic"):
+                compare.turn(Path.cwd(),False,"invalid-model","hi")

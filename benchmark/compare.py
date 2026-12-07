@@ -39,13 +39,28 @@ def turn(project, enabled, model, prompt):
     env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
     env.pop("CLAUDE_CODE_PLUGIN_DIRS",None)
     start = time.perf_counter()
-    proc = subprocess.run([*args,"--",prompt],cwd=project,env=env,text=True,capture_output=True,timeout=300)
+    try:
+        proc = subprocess.run([*args,"--",prompt],cwd=project,env=env,text=True,capture_output=True,timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        raise RuntimeError(f"Claude Code timed out after {exc.timeout}s; stderr={stderr.strip()[-1000:]}") from exc
     elapsed = time.perf_counter()-start
-    if proc.returncode:
-        raise RuntimeError("Claude Code turn failed. Check sign-in, model availability and project permissions.")
-    result = json.loads(proc.stdout)
-    if result.get("is_error") or not isinstance(result.get("usage"),dict):
-        raise RuntimeError("Claude Code did not return a successful metered result.")
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        result = {}
+    if not isinstance(result, dict):
+        result = {}
+    if proc.returncode or result.get("is_error") or result.get("api_error") or not isinstance(result.get("usage"), dict):
+        details = [f"Claude Code turn failed (exit {proc.returncode})"]
+        for field in ("api_error", "result"):
+            if result.get(field):
+                details.append(f"{field}={str(result[field]).strip()[:1000]}")
+        if proc.stderr.strip():
+            details.append("stderr=" + proc.stderr.strip()[-1000:])
+        raise RuntimeError("; ".join(details))
     usage = result["usage"]
     if not all(isinstance(usage.get(k),int) for k in ("input_tokens","output_tokens")):
         raise RuntimeError("Claude Code did not return input and output token counts.")
