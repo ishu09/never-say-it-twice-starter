@@ -52,56 +52,16 @@ def turn(project, enabled, model, prompt):
     return result["result"], {**{k:usage.get(k,0) for k in USAGE}, "wall_seconds":round(elapsed,3)}
 
 
-PLUGIN = 'plugins."never-say-it-twice@never-say-it-twice"'
-
-
-def codex_turn(project, enabled, model, prompt):
-    settings = ["--ignore-user-config", "-c", 'marketplaces.never-say-it-twice.source_type="local"',
-                "-c", "marketplaces.never-say-it-twice.source="+json.dumps(str(REPO)), "-c", f"{PLUGIN}.enabled={str(enabled).lower()}", "--disable", "memories",
-                "-c", 'approvals_reviewer="auto_review"']
-    if enabled:
-        for tool in ("inventory", "remember", "decision_graph"):
-            settings += ["-c", f'{PLUGIN}.mcp_servers.project-memory.tools.{tool}.approval_mode="approve"']
-    else:
-        settings += ["--disable", "plugins"]
-    argv = ["codex", "exec", *settings, "--ephemeral", "-s", "workspace-write", "-m", model, "--json",
-            "Work only in this checkout and its project-local tools. Use no external services, "
-            "prior chat logs or other directories for project evidence. " + prompt]
-    start = time.perf_counter()
-    result = subprocess.run(argv, cwd=project, text=True, capture_output=True, timeout=300)
-    elapsed = time.perf_counter() - start
-    events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-    completed = [e for e in events if e.get("type") == "turn.completed"]
-    if result.returncode or len(completed) != 1:
-        errors = [e.get("message") or e.get("error", {}).get("message") for e in events
-                  if e.get("type") in ("error", "turn.failed")]
-        raise RuntimeError("Codex turn failed: " + str(next(filter(None, reversed(errors)), "check sign-in and model access")))
-    items = [e["item"] for e in events if e.get("type") == "item.completed"]
-    if not enabled and any(i.get("server") == "project-memory" for i in items):
-        raise RuntimeError("Baseline used the plugin. Discard this pair.")
-    memory_calls = [i for i in items if i.get("server") == "project-memory"]
-    messages = [i["text"] for i in items if i["type"] == "agent_message"]
-    usage = completed[0]["usage"]
-    cached = usage.get("cached_input_tokens", 0)
-    return messages[-1], dict(input_tokens=usage["input_tokens"] - cached,
-                              cache_read_input_tokens=cached, cache_creation_input_tokens=usage.get("cache_write_input_tokens", 0),
-                              output_tokens=usage["output_tokens"], wall_seconds=round(elapsed, 3),
-                              memory_calls=" ".join(f"{i.get('tool')}:{i.get('status')}" for i in memory_calls),
-                              memory_db_exists=(project/".project-memory"/"memory.sqlite3").is_file())
-
-
 def experiment(args):
-    backend = args.backend
-    run_turn = codex_turn if backend == "codex" else turn
     source = args.source.resolve()
     revision = run(["git","rev-parse","--verify",args.revision+"^{commit}"],source)
     args.output.mkdir(parents=True,exist_ok=False)
-    metadata = dict(revision=revision,model=args.model,cli=run([backend,"--version"]),
-                    requested_pairs=args.pairs,recall_prompt=RECALL,mode="live "+backend)
+    metadata = dict(revision=revision,model=args.model,cli=run(["claude","--version"]),
+                    requested_pairs=args.pairs,recall_prompt=RECALL,mode="live Claude Code")
     (args.output/"protocol.json").write_text(json.dumps(metadata,indent=2))
     results = []
     with (args.output/"turns.csv").open("w",newline="") as out:
-        writer=csv.DictWriter(out,fieldnames=["pair","arm","phase","correct","edit_verified",*USAGE,"wall_seconds","memory_calls","memory_db_exists"])
+        writer=csv.DictWriter(out,fieldnames=["pair","arm","phase","correct","edit_verified",*USAGE,"wall_seconds"])
         writer.writeheader()
         for pair in range(1,args.pairs+1):
             # An opaque label prevents guesses from prior knowledge of the upstream project.
@@ -115,7 +75,7 @@ def experiment(args):
                     dest=Path(tmp)/"ollama"
                     checkout(source,revision,dest)
                     before=(dest/FILE).read_text()
-                    _,metrics=run_turn(dest,arm=="plugin",args.model,teaching)
+                    _,metrics=turn(dest,arm=="plugin",args.model,teaching)
                     after=(dest/FILE).read_text()
                     verified=(after.strip()==before.strip()+"\n"+LINE or
                               (after.startswith(before.rstrip()) and after[len(before.rstrip()):].strip()==LINE))
@@ -125,7 +85,7 @@ def experiment(args):
                     out.flush()
                     if not verified:
                         raise RuntimeError("Documentation edit failed verification. Pair is incomplete.")
-                    reply,metrics=run_turn(dest,arm=="plugin",args.model,RECALL)
+                    reply,metrics=turn(dest,arm=="plugin",args.model,RECALL)
                     ok=reply.strip().casefold()==label.casefold()
                     row=dict(pair=pair,arm=arm,phase="recall",correct=ok,edit_verified="",**metrics)
                     writer.writerow(row)
@@ -133,7 +93,7 @@ def experiment(args):
                     results.append(row)
                     print(f"Pair {pair} {arm}: recall correct={ok}, {metrics['wall_seconds']} seconds",flush=True)
     report = ["# Ollama paired recall benchmark", "",
-              f"Runtime `{backend}` · Revision `{revision}` · Model `{args.model}` · {args.pairs} pairs", "",
+              f"Runtime Claude Code · Revision `{revision}` · Model `{args.model}` · {args.pairs} pairs", "",
               "| Arm | Exact recall | Median recall reply (s) | Median correct reply (s) | Median recall tokens | Median teach + recall tokens |",
               "|---|---:|---:|---:|---:|---:|"]
     for arm in ("baseline","plugin"):
@@ -156,8 +116,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source",type=Path,default=REPO/".demo/ollama")
     parser.add_argument("--revision",default=PIN)
-    parser.add_argument("--backend",choices=["claude","codex"],default="claude")
-    parser.add_argument("--model",required=True,help="Use one exact available backend model ID in both arms")
+    parser.add_argument("--model",required=True,help="Use one exact available Claude model ID in both arms")
     parser.add_argument("--pairs",type=int,default=3)
     parser.add_argument("--output",type=Path,required=True,help="New results directory")
     args=parser.parse_args()

@@ -2,37 +2,6 @@
 
 Tell Claude that the web team uses pnpm because CI verifies its lockfile. On a later edit under `web/`, the plugin can bring back the decision, rationale, speaker, date and source. If the team changes tools, the new decision can replace the old one under the same topic.
 
-## Demo on the Ollama contributor guide
-
-[Watch the captioned demo (MP4)](docs/demo/ollama-demo.mp4)
-
-In this manual Codex trial, Mira chose `hackathon challenge` as a PR label during a documentation edit. The label stayed out of the guide. In fresh chats, the baseline recovered zero of the three requested details. The plugin recovered the label, Mira’s name and the reason release reviewers use it. This was one paired trial.
-
-![Fresh-chat answers from the baseline and plugin checkouts](docs/demo/recall.png)
-
-The initial graph shows the decision’s scope, source, timestamp and rationale. Mira later changed the label to `release triage`. The plugin replaced the decision under the same topic, and a fresh chat returned the updated label and rationale. The revision retained Mira’s name and omitted her earlier role.
-
-<details>
-<summary>See the capture, graph, correction and final recall</summary>
-
-**Capture during the edit**
-
-![Codex records the label while editing the contributor guide](docs/demo/capture.png)
-
-**Original decision graph**
-
-![Graph connecting the initial label to its source, rationale, actor and docs scope](docs/demo/decision-graph.png)
-
-**Correction during a PR-title request**
-
-![Mira changes the label and explains the new release queue](docs/demo/correction.png)
-
-**Recall in a later chat**
-
-![Codex retrieves release triage, Mira and the new rationale](docs/demo/corrected-recall.png)
-
-</details>
-
 ## Run from a checkout
 
 Requires Git, Python 3.9+ and Claude Code on macOS or Linux. From the repository root, run the following against a separate project.
@@ -64,19 +33,17 @@ Inspect the durable records from the target project with `sqlite3 -header -colum
 
 Run `python3 -B -m unittest discover -s tests -v` and `./check` from this checkout. The tests drive MCP and hook subprocesses in disposable Git projects. They exercise persistence across processes independently of a Claude account.
 
-For a live demo, use a small project of your own. In a first session explain a scoped convention, name the person and reason, and ask Claude what it recorded. Start a fresh session and compare editing a sibling folder with editing the governed file. Inspect the database. Demonstrate a repeat denial with a harmless command, then ship the marker or correct the source instruction and try again.
+The live, model-backed workflow still needs verification with an authenticated Claude Code session. For a live demo, use a small project of your own. In a first session explain a scoped convention, name the person and reason, and ask Claude what it recorded. Start a fresh session and compare editing a sibling folder with editing the governed file. Inspect the database. Demonstrate a repeat denial with a harmless command, then ship the marker or correct the source instruction and try again.
 
 The command matcher covers literal program and argument prefixes and common shell chains with literal cd. Wrappers, substitutions, shell scripts and complex control flow require separate rules or stronger sandboxing. The plugin is a workflow guard for ordinary tool calls. Each linked worktree has its own memory.
-
-## Development record
-
-Codex implemented this independent version from the public starter. The first verification exercised five storage and hook scenarios. Subsequent checks added direct enforcement from existing instructions, Git-tag expiry and session-specific recovery. The installed Claude Code CLI discovered the plugin and read its hooks through the starter launcher. Interactive model behavior still needs verification with an authenticated account.
 
 ## Decision graph
 
 Ask “Which web decisions did Mira make as build lead, and why?” The local MCP tool `decision_graph` accepts exact filters such as `{"speaker":"Mira","role":"Build lead","scope":"web"}` and returns typed nodes and edges for the 25 most recently recorded matches. A truncation flag signals when to narrow the filters. An actor's role is attached to their contribution to a specific decision. The decision links to its project, scope, source, UTC recording time and any known agreement date, anchor, task or expiry marker. The rationale and lifecycle state are properties of the decision.
 
 Each database has a generated project ID. The graph projects the current SQLite records, including previously saved decisions. A role or original agreement date is optional and must be supported by evidence. Revisions replace the current decision. Active decisions are the default, and expired, stale or retired records can be queried explicitly. The graph runs locally with SQLite JSON functions.
+
+![Local decision graph showing the actor, scope, source and recording time for a review-label convention](docs/demo/decision-graph.png)
 
 ## Local graph for a demo recording
 
@@ -94,7 +61,7 @@ git clone https://github.com/ollama/ollama.git .demo/ollama
 python3 -B benchmark/demo.py
 ```
 
-## Paired A/B benchmark on Ollama
+## Benchmark Claude Code on the Ollama repository
 
 ```sh
 python3 -B benchmark/compare.py --model YOUR_EXACT_CLAUDE_MODEL_ID --pairs 3 --output .demo/live-run-1
@@ -105,24 +72,3 @@ The live runner requires authenticated Claude Code and consumes ordinary Claude 
 Results include a Markdown comparison table, the commit/model/CLI protocol and per-turn CSV with uncached input, cache creation, cache reads, output tokens, exact recall correctness and end-to-end response latency. Timing starts at process launch and ends at the completed answer. Failed recalls count against accuracy. Their times appear in reply latency and are excluded from time to a correct reply. Capture and recall token counts are both reported so the cost of learning remains visible. An incomplete pair leaves partial CSV data and produces no summary. Run outside a parent project with inherited Claude customization for comparable conditions.
 
 The offline rehearsal directly scripts the decision write and reads the hook output. It verifies isolation and the graph export. Only the authenticated live runner measures model recall, latency and token use.
-
-## Use project memory in Codex
-
-From this repository root, register the local marketplace and install the plugin:
-
-```sh
-codex plugin marketplace add .
-codex plugin add never-say-it-twice@never-say-it-twice
-```
-
-Open a fresh local Codex chat in the target project. State a convention in ordinary conversation, such as “Mira chose copper fern for docs reviews because the release team filters on that label.” The bundled project-decisions skill guides Codex to save durable agreements as it works. In a second chat in the same project, ask “Which label did we settle on, and why?” Capture and retrieval depend on the model recognizing the decision and on the local tools being permitted. Approve the local tool when prompted. The server binds to the absolute workspace supplied on its first tool call. Use a fresh session to switch projects. To uninstall, run `codex plugin remove never-say-it-twice@never-say-it-twice`.
-
-### Run the Ollama benchmark with Codex
-
-Use the starter repository as the working directory. The source checkout in `.demo/ollama` is reused for every pair. The runner creates temporary clones and opens fresh Codex CLI sessions for you. Install the local Codex plugin first. With an authenticated Codex CLI, run:
-
-```sh
-python3 -B benchmark/compare.py --backend codex --model gpt-6.2-sol --pairs 3 --output .demo/codex-run-1
-```
-
-Choose a new output directory for each run. Three pairs use twelve model turns. Both arms ignore user config and disable Codex memories. The baseline disables plugins, and the treatment configures the local project-memory marketplace. In this experiment Codex receives the convention during a documentation edit. The recall question in the next process uses ordinary language. `summary.md` compares exact recall, response time, and tokens. `turns.csv` includes the cost of the teaching edit. Codex reports cached input within total input, so the runner subtracts cached reads to calculate uncached input. Report the model and number of pairs alongside results.

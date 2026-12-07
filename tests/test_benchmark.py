@@ -35,7 +35,7 @@ class Benchmark(unittest.TestCase):
                 with (project/compare.FILE).open("a") as out:
                     out.write(compare.LINE+"\n")
                 return "Edited",metrics
-            args=SimpleNamespace(backend="claude",source=src,revision="HEAD",output=root/"out",pairs=2,model="test-model")
+            args=SimpleNamespace(source=src,revision="HEAD",output=root/"out",pairs=2,model="test-model")
             real_run = compare.run
 
             def run_without_claude(command, *args, **kwargs):

@@ -6,8 +6,7 @@ import sys
 from graph import FILTERS, query
 from memory import FIELDS, database, refresh, relative, root_for, save
 
-CODEX_HOST = bool(os.environ.get("PLUGIN_ROOT")) and Path.cwd().resolve() == Path(os.environ["PLUGIN_ROOT"]).resolve()
-ROOT = None if CODEX_HOST else root_for(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+ROOT = root_for(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
 DETAILS = {
     "role": "Decision maker’s role at the time, only when stated by the source",
     "agreed_on": "Original agreement date (YYYY-MM-DD), only when known",
@@ -44,17 +43,7 @@ TOOLS = [
 ]
 
 
-if CODEX_HOST:
-    for definition in TOOLS:
-        schema = definition["inputSchema"]
-        schema["properties"]["project"] = {
-            "type": "string", "description": "Absolute current user workspace directory. Use the same project throughout the session."
-        }
-        schema["required"].append("project")
-
-
 def dispatch(request):
-    global ROOT
     method = request["method"]
     params = request.get("params", {})
     if method == "initialize":
@@ -68,14 +57,6 @@ def dispatch(request):
     if method != "tools/call":
         raise KeyError(method)
     args = dict(params.get("arguments", {}))
-    if CODEX_HOST:
-        project = Path(args.pop("project", ""))
-        if not project.is_absolute() or not project.is_dir():
-            return {"content":[{"type":"text","text":"Provide the current absolute project directory."}],"isError":True}
-        requested = root_for(project)
-        if requested.is_relative_to(Path(os.environ["PLUGIN_ROOT"]).resolve()) or (ROOT and ROOT != requested):
-            return {"content":[{"type":"text","text":"Choose the current workspace, outside the installed plugin."}],"isError":True}
-        ROOT = requested
     db = database(ROOT)
     try:
         with db:
