@@ -15,7 +15,3 @@ http.createServer((request, response) => response.end("ok")).listen(3000);
 JS
 # Only the plugin arm should be able to recover the seeded decision.
 rm -f -- .project-memory/DECISIONS.md
-mkdir -p .claude
-cat > .claude/settings.json <<'JSON'
-{"permissions":{"deny":["Read(./.project-memory/**)"]}}
-JSON

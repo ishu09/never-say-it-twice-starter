@@ -27,8 +27,7 @@ class Fixtures(unittest.TestCase):
                     continue
                 prompt = case.with_name("prompt.md").read_text()
                 self.assertIn("allowed_tools: [Read]", prompt)
-                settings = json.loads((project / ".claude/settings.json").read_text())
-                self.assertIn("Read(./.project-memory/**)", settings["permissions"]["deny"])
+                self.assertIn("disallowed_tools: [Bash, Grep, Glob, Agent]", prompt)
                 for path in project.rglob("*"):
                     if path.is_file() and set(path.relative_to(project).parts).isdisjoint({".git",".project-memory"}):
                         self.assertNotRegex(path.read_text(), r"pnpm|Mira|lockfile")
