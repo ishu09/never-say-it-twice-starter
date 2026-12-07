@@ -1,0 +1,6 @@
+{
+  "name": "never-say-it-twice",
+  "version": "0.1.0",
+  "description": "Store and query scoped project decisions in a local knowledge graph.",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+}

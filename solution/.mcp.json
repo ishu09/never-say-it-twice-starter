@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "project-memory": {
+      "command": "python3",
+      "args": [
+        "-B",
+        "${CLAUDE_PLUGIN_ROOT}/scripts/server.py"
+      ]
+    }
+  }
+}

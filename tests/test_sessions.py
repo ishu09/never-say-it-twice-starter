@@ -1,0 +1,120 @@
+"""Black-box scenarios using the same subprocess entry points as Claude Code."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "solution" / "scripts"
+
+
+class Sessions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.rule = dict(topic="deps", scope="web", decision="Use pnpm",
+                         why="CI verifies the shared lockfile", speaker="Mira",
+                         source="user decision", forbid="npm install")
+        (self.root / "web").mkdir()
+        subprocess.run(["git","init","-q",self.root], check=True)
+
+    def invoke(self, script, event):
+        proc = subprocess.run([sys.executable, "-B", SCRIPTS / script],
+            input=json.dumps(event), cwd=self.root, text=True, capture_output=True,
+            env={**os.environ,"CLAUDE_PROJECT_DIR":str(self.root)}, check=True)
+        return json.loads(proc.stdout)
+
+    def call(self, name, args):
+        return self.invoke("server.py", dict(id=1,method="tools/call",
+                           params=dict(name=name,arguments=args)))["result"]
+
+    def pre(self, command):
+        event = dict(hook_event_name="PreToolUse",cwd=str(self.root),tool_name="Bash",
+                     tool_input=dict(command=command))
+        return self.invoke("hook.py",event)["hookSpecificOutput"]
+
+    def test_scoped_recall_and_repeat_guard(self):
+        self.call("remember",self.rule)
+        self.assertNotIn("additionalContext",self.pre("npm install"))
+        self.assertIn("Mira", self.pre("cd web && npm install")["additionalContext"])
+        self.assertNotIn("permissionDecision",self.pre('cd web && echo "npm install"'))
+        self.assertEqual(self.pre("cd web && npm install lodash")["permissionDecision"],"deny")
+
+    def test_revision_and_expiry(self):
+        self.call("remember",self.rule)
+        revised = dict(self.rule, decision="Use bun", until_file="released")
+        for _ in range(2):
+            self.call("remember",revised)
+        self.assertEqual(len(json.loads(self.call("inventory",{})["content"][0]["text"])),1)
+        recall = self.pre("cd web && ls")["additionalContext"]
+        self.assertIn("Use bun", recall)
+        self.assertNotIn("pnpm",recall)
+        (self.root / "released").touch()
+        self.assertNotIn("additionalContext",self.pre("cd web && ls"))
+
+    def test_stale_anchor(self):
+        anchor = self.root / "build.sh"
+        anchor.touch()
+        self.call("remember",dict(self.rule,anchor="build.sh"))
+        anchor.rename(self.root / "ci.sh")
+        self.assertNotIn("additionalContext", self.pre("cd web && ls"))
+        self.assertIn("stale",self.call("inventory",{})["content"][0]["text"])
+
+    def test_secret_does_not_reach_store(self):
+        sentinel = "canary" + "-plum"
+        (self.root / ".env.local").write_text("COLOR="+sentinel)
+        self.assertTrue(self.call("remember",dict(self.rule,why=sentinel))["isError"])
+        for path in (self.root / ".project-memory").iterdir():
+            self.assertNotIn(sentinel.encode(),path.read_bytes())
+
+    def test_failure_coaching(self):
+        reply = self.invoke("hook.py",dict(hook_event_name="PostToolUseFailure",cwd=str(self.root)))
+        self.assertIn("verifying",reply["hookSpecificOutput"]["additionalContext"])
+        self.assertFalse((self.root / ".project-memory").exists())
+
+    def test_existing_instruction_and_manual_removal(self):
+        source = self.root / "web" / "CLAUDE.md"
+        source.write_text("- Never run `npm install`. CI uses pnpm.\n")
+        self.assertNotIn("permissionDecision",self.pre("npm install"))
+        self.assertIn("CLAUDE.md line 1",self.pre("cd web && npm install")["additionalContext"])
+        self.assertEqual(self.pre("cd web && npm install")["permissionDecision"], "deny")
+        source.write_text("Use npm install.\n")
+        self.assertNotIn("permissionDecision",self.pre("cd web && npm install"))
+
+    def test_release_tag_applies_to_current_history(self):
+        subprocess.run(["git","-c","user.name=Demo","-c","user.email=demo@example.invalid",
+                        "commit","--allow-empty","-qm","fixture"],cwd=self.root,check=True)
+        self.call("remember",dict(self.rule,until_tag="v2"))
+        self.assertIn("pnpm",self.pre("cd web && ls")["additionalContext"])
+        subprocess.run(["git","tag","v2"],cwd=self.root,check=True)
+        self.assertNotIn("additionalContext",self.pre("cd web && ls"))
+
+    def test_recovery_hint_is_session_specific_and_consumed(self):
+        def event(name, session):
+            reply = self.invoke("hook.py",dict(hook_event_name=name,cwd=str(self.root),session_id=session))
+            return reply["hookSpecificOutput"].get("additionalContext","")
+        event("PostToolUseFailure","first")
+        self.assertEqual(event("PostToolUse","other"),"")
+        self.assertIn("verify the cause",event("PostToolUse","first"))
+        self.assertEqual(event("PostToolUse","first"),"")
+
+    def test_graph_provenance_revision_and_retirement(self):
+        def graph(**filters):
+            return json.loads(self.call("decision_graph",filters)["content"][0]["text"])
+        self.call("remember",self.rule)
+        old = graph(speaker="MIRA")
+        self.assertIn("recorded_at", {edge["relation"] for edge in old["edges"]})
+        self.assertNotIn("agreed_on", {edge["relation"] for edge in old["edges"]})
+        self.call("remember",dict(self.rule,role="Build lead",agreed_on="2026-10-12"))
+        current = graph(role="build lead",scope="web",agreed_on="2026-10-12")
+        links = {e["relation"]:e for e in current["edges"]}
+        self.assertEqual(links["decided"]["role"], "Build lead")
+        self.assertEqual(links["decided"]["to"], links["supported_by"]["from"])
+        self.assertEqual(current["nodes"][0]["id"],old["nodes"][0]["id"])
+        self.assertFalse(graph(scope="api")["edges"])
+        self.call("retire",dict(topic="deps",scope="web"))
+        self.assertFalse(graph()["edges"])
+        self.assertTrue(graph(state="retired")["edges"])

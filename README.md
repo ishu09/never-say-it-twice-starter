@@ -1,116 +1,128 @@
-# Never say it twice – build a Claude Code plugin that gives Claude a project memory
+# Project Memory for Claude Code
 
-Everything you need to build and submit: the spec, the folder your plugin goes in and one command to run it. Questions go to the [#hackathon-2026](https://proxify.slack.com/archives/C0CM2646JDD) channel in the network Slack.
+Tell Claude that the web team uses pnpm because CI verifies its lockfile. On a later edit under `web/`, the plugin can bring back the decision, rationale, speaker, date and source. If the team changes tools, the new decision can replace the old one under the same topic.
 
-## The problem
+## Demo on the Ollama contributor guide
 
-Every Claude Code session starts from zero. You agree something in passing, explain why a habit exists, say "leave that page alone until the redesign is merged", and the next session knows none of it. Pasting every remark into `CLAUDE.md` doesn't fix it: one-day remarks become permanent orders, lines go stale when the code moves, and a rule sits in a file Claude never opens at the moment it matters.
+[Watch the captioned demo (MP4)](docs/demo/ollama-demo.mp4)
 
-Build a plugin that learns a project while you work, notices when something stops being true, and brings back the right thing at the moment it matters.
+In this manual Codex trial, Mira chose `hackathon challenge` as a PR label during a documentation edit. The label stayed out of the guide. In fresh chats, the baseline recovered zero of the three requested details. The plugin recovered the label, Mira’s name and the reason release reviewers use it. This was one paired trial.
 
-## In this repo
+![Fresh-chat answers from the baseline and plugin checkouts](docs/demo/recall.png)
 
+The initial graph shows the decision’s scope, source, timestamp and rationale. Mira later changed the label to `release triage`. The plugin replaced the decision under the same topic, and a fresh chat returned the updated label and rationale. The revision retained Mira’s name and omitted her earlier role.
+
+<details>
+<summary>See the capture, graph, correction and final recall</summary>
+
+**Capture during the edit**
+
+![Codex records the label while editing the contributor guide](docs/demo/capture.png)
+
+**Original decision graph**
+
+![Graph connecting the initial label to its source, rationale, actor and docs scope](docs/demo/decision-graph.png)
+
+**Correction during a PR-title request**
+
+![Mira changes the label and explains the new release queue](docs/demo/correction.png)
+
+**Recall in a later chat**
+
+![Codex retrieves release triage, Mira and the new rationale](docs/demo/corrected-recall.png)
+
+</details>
+
+## Run from a checkout
+
+Requires Git, Python 3.9+ and Claude Code on macOS or Linux. From the repository root, run the following against a separate project.
+
+```sh
+./try-plugin /absolute/path/to/your/project
 ```
-solution/          your plugin: build everything here
-.claude-plugin/    lets anyone install your plugin from this repo (points at solution/)
-try-plugin         tries your plugin on another project, with nothing of your own setup
-check              checks the repo before you hand it in
-README.md          this spec
-CLAUDE.md          tells your Claude to keep your work log
-.worklog/          your work log: Claude adds a short entry after each reply (a hidden folder: ls -a)
+
+In Claude Code, run `/plugin install never-say-it-twice --marketplace ishu09/never-say-it-twice-starter`. The plugin configuration lives in `solution/.claude-plugin/plugin.json`, `solution/hooks/hooks.json` and `solution/.mcp.json`.
+
+## How a decision moves through the project
+
+- **Capture.** The session and prompt hooks ask the running Claude session to recognize agreements and save concise facts with the local MCP tool `remember`. The user can speak naturally. The saved record carries a stable topic, scope, source, speaker, UTC timestamp and rationale. Capture depends on Claude invoking the tool.
+- **Recall.** Before a file tool or Bash command, the hook retrieves records for the target directory and its ancestors. A task keyword can further restrict delivery. Explicit paths in a user prompt can also trigger recall.
+- **Expiry.** A marker file or a Git tag reachable from HEAD ends a temporary rule. A missing anchor marks a decision stale. These transitions persist in this checkout. The inventory tool shows the status, and a confirmed decision can be recorded again with an updated anchor. Claude can explicitly retire a rule when the ending condition needs human interpretation.
+- **Recovery.** After a Bash failure, the hook asks Claude to verify a successful alternative before storing the lesson. A one-day pending marker stores a session digest and timestamp. The next successful Bash call in that session prompts Claude to check that both commands attempted the same task. Raw stderr and command arguments are never copied into memory by the failure hook.
+- **Maintenance.** A transaction replaces the entry with the same scope and topic. Replaying identical input preserves its original timestamp and violation count. Claude is prompted to update the original line when a user corrects a hand-written instruction.
+- **Enforcement.** The Bash hook counts attempts against an explicit command prefix. The first attempt receives context and may execute. The second receives a Claude Code permission denial. A scoped `CLAUDE.md` line such as “Never run `npm install`.” also activates enforcement directly. The hook rereads the file on each attempt. Removing the prohibition lifts that guard.
+
+## Storage, privacy and network
+
+The plugin keeps records in `.project-memory/memory.sqlite3` in the target Git working tree (working directory outside Git). SQLite may briefly create a transaction journal there. Database access uses local Python and Git subprocesses. No pip install, API key, telemetry or additional model call is required. Claude Code uses its ordinary model connection and receives selected project context, tool inputs and tool results.
+
+Every remembered text field passes a size and credential-pattern check. The writer also rejects substrings matching parsed values in regular `.env*` files in the root and specified scope. Those values are examined in process. Secret detection is heuristic. Indirect disclosures, arbitrary unmarked secrets and complex dotenv syntax can elude it. Keep credentials out of decisions and review records before sharing the database.
+
+Inspect the durable records from the target project with `sqlite3 -header -column .project-memory/memory.sqlite3 'SELECT scope,topic,state,data,recorded,misses FROM rules'`. The MCP inventory returns compact metadata. Written-file guards retain only a digest and an attempt count. To reset memory, remove the memory directory while the project session is closed.
+
+## Verification and short demo
+
+Run `python3 -B -m unittest discover -s tests -v` and `./check` from this checkout. The tests drive MCP and hook subprocesses in disposable Git projects. They exercise persistence across processes independently of a Claude account.
+
+For a live demo, use a small project of your own. In a first session explain a scoped convention, name the person and reason, and ask Claude what it recorded. Start a fresh session and compare editing a sibling folder with editing the governed file. Inspect the database. Demonstrate a repeat denial with a harmless command, then ship the marker or correct the source instruction and try again.
+
+The command matcher covers literal program and argument prefixes and common shell chains with literal cd. Wrappers, substitutions, shell scripts and complex control flow require separate rules or stronger sandboxing. The plugin is a workflow guard for ordinary tool calls. Each linked worktree has its own memory.
+
+## Development record
+
+Codex implemented this independent version from the public starter. The first verification exercised five storage and hook scenarios. Subsequent checks added direct enforcement from existing instructions, Git-tag expiry and session-specific recovery. The installed Claude Code CLI discovered the plugin and read its hooks through the starter launcher. Interactive model behavior still needs verification with an authenticated account.
+
+## Decision graph
+
+Ask “Which web decisions did Mira make as build lead, and why?” The local MCP tool `decision_graph` accepts exact filters such as `{"speaker":"Mira","role":"Build lead","scope":"web"}` and returns typed nodes and edges for the 25 most recently recorded matches. A truncation flag signals when to narrow the filters. An actor's role is attached to their contribution to a specific decision. The decision links to its project, scope, source, UTC recording time and any known agreement date, anchor, task or expiry marker. The rationale and lifecycle state are properties of the decision.
+
+Each database has a generated project ID. The graph projects the current SQLite records, including previously saved decisions. A role or original agreement date is optional and must be supported by evidence. Revisions replace the current decision. Active decisions are the default, and expired, stale or retired records can be queried explicitly. The graph runs locally with SQLite JSON functions.
+
+## Local graph for a demo recording
+
+From this checkout, export a snapshot of a project that already has recorded decisions. Open the resulting HTML in any modern browser. Search for a person or role, filter by lifecycle, and select a decision to see its connected records, source and rationale. Export again after a session to capture changes. The single HTML file embeds the exported project memory, so review it before sharing.
+
+```sh
+python3 -B solution/scripts/view.py /path/to/project graph.html
 ```
 
-`solution/` holds only a plugin manifest (`.claude-plugin/plugin.json`). How you structure your plugin inside it is up to you. `.claude-plugin/marketplace.json` at the top lets anyone install your plugin from your repo in one step: change the owner name in it, and rename the plugin in both files if you like.
+For a reproducible Ollama demonstration, clone the source once and run the offline rehearsal. The pinned revision must exist in the source clone. The rehearsal edits disposable local clones and exports three clearly synthetic decisions. The default output is `.demo/ollama-graph.html`. Internet access is used by git to fetch the public repository.
 
-Clone this repo to start. Your first commit comes after kick-off.
-
-## Build it, then try it
-
-You use Claude two ways in this challenge:
-
-| | Build your plugin | Try your plugin |
-|---|---|---|
-| Command | `claude`, in this repo | `./try-plugin ~/some-project` |
-| Claude has | your own setup, as you normally work | only your plugin, nothing of yours |
-
-**Build** with Claude the way you always do: start `claude` from the top of this repo. `CLAUDE.md` has it keep your work log in `.worklog/`.
-
-**Try** your plugin on a project the way someone who installs it would: on any project of your own, or a public repo you clone.
-
-```bash
-./try-plugin ~/some-project              # Claude in that project, with only your plugin
-./try-plugin ~/some-project --resume     # any claude option works after the folder
+```sh
+mkdir -p .demo
+git clone https://github.com/ollama/ollama.git .demo/ollama
+python3 -B benchmark/demo.py
 ```
 
-`try-plugin` loads your plugin and the project's own `CLAUDE.md` and settings, and leaves out your own `CLAUDE.md`, settings, hooks, plugins, skills, MCP servers, claude.ai connectors and Claude's auto memory. That's how we run your plugin in the final round. Your own setup can make a plugin look better than it is: a rule already in your personal `CLAUDE.md` passes without your plugin doing anything. Restart it after you change your plugin.
+## Paired A/B benchmark on Ollama
 
-`try-plugin` is a helper, not a rule: one example of how to try your plugin. Run it any other way you like; the comments at the top of the file show the command by hand and a few other ways.
+```sh
+python3 -B benchmark/compare.py --model YOUR_EXACT_CLAUDE_MODEL_ID --pairs 3 --output .demo/live-run-1
+```
 
-Before you hand in, run `./check`.
+The live runner requires authenticated Claude Code and consumes ordinary Claude usage. It creates two fresh temporary clones per pair from pinned Ollama commit `5823000cfc7ce4f4d30b291503eeedd0441a9510`. Both arms receive the same decision, a random review label and an identical task in `docs/development.md`. The runner checks the actual edit, starts a new Claude process and asks for the label. Personal auto-memory and session persistence are disabled. The enabled arm loads the plugin. Order alternates by pair to reduce ordering effects.
 
-You need macOS or Linux, git, and Claude Code signed in with your own login. Building and trying your plugin uses your own Claude usage, plus any model calls your plugin makes.
+Results include a Markdown comparison table, the commit/model/CLI protocol and per-turn CSV with uncached input, cache creation, cache reads, output tokens, exact recall correctness and end-to-end response latency. Timing starts at process launch and ends at the completed answer. Failed recalls count against accuracy. Their times appear in reply latency and are excluded from time to a correct reply. Capture and recall token counts are both reported so the cost of learning remains visible. An incomplete pair leaves partial CSV data and produces no summary. Run outside a parent project with inherited Claude customization for comparable conditions.
 
-## Helpful guides
+The offline rehearsal directly scripts the decision write and reads the hook output. It verifies isolation and the graph export. Only the authenticated live runner measures model recall, latency and token use.
 
-Building a Claude Code plugin:
-- [Plugins overview](https://code.claude.com/docs/en/plugins/overview): what a plugin is and what it can hold (hooks, skills, agents, commands, MCP servers).
-- [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference): every field of `plugin.json`.
-- [Hooks guide](https://code.claude.com/docs/en/hooks-guide) and [hooks reference](https://code.claude.com/docs/en/hooks): every hook event, what it receives and what it can answer.
-- [Memory](https://code.claude.com/docs/en/memory): how Claude Code finds and loads `CLAUDE.md` files and rules, and when.
+## Use project memory in Codex
 
-From Proxify's [Agentic Engineering](https://agentic.proxify.io) guide:
-- [Make It Yours](https://agentic.proxify.io/setup/make-it-yours): set up a plugin workspace of your own, and what belongs in it.
-- [Writing CLAUDE.md](https://agentic.proxify.io/setup/claude-md): what makes an instruction file work, and what makes it worse than none.
-- [Context Distribution](https://agentic.proxify.io/patterns/distribution): how knowledge reaches an agent at the right time, through `CLAUDE.md`, skills and agents.
-- [Hooks Playbook](https://agentic.proxify.io/setup/hooks-playbook): patterns for combining hooks, and when to block rather than remind.
-- [Secrets & Sandboxing](https://agentic.proxify.io/setup/secrets-safety): which settings actually keep a secret away from the model.
+From this repository root, register the local marketplace and install the plugin:
 
-## The six jobs
+```sh
+codex plugin marketplace add .
+codex plugin add never-say-it-twice@never-say-it-twice
+```
 
-Your plugin is scored on these six jobs. How it does them is your design: hooks, prompts, skills, agents, commands and model calls are all allowed, in any mix.
+Open a fresh local Codex chat in the target project. State a convention in ordinary conversation, such as “Mira chose copper fern for docs reviews because the release team filters on that label.” The bundled project-decisions skill guides Codex to save durable agreements as it works. In a second chat in the same project, ask “Which label did we settle on, and why?” Capture and retrieval depend on the model recognizing the decision and on the local tools being permitted. Approve the local tool when prompted. The server binds to the absolute workspace supplied on its first tool call. Use a fresh session to switch projects. To uninstall, run `codex plugin remove never-say-it-twice@never-say-it-twice`.
 
-| Job | It must |
-|---|---|
-| Remember what was agreed, and why | Keep a decision made in passing, with who said it, when and the reason behind it, and bring it back in a later session. |
-| Know when a rule stops applying | End a rule when its condition is met, and notice when an instruction has gone stale because the code moved. |
-| Apply a rule only where it belongs | Bring a rule up in the folder, task or moment it's meant for, and leave it out everywhere else. |
-| Learn from what went wrong | When something fails, remember how the project really works so the next session doesn't fail the same way. |
-| Keep the instructions clean | Replace an outdated line instead of adding one that contradicts it. Keep the files short, with no duplicates. |
-| Stop a rule being broken again | When a written rule keeps getting broken, block the action rather than repeat the reminder. |
+### Run the Ollama benchmark with Codex
 
-In the final round we play your plugin through moments like these on a project you haven't seen, on our account.
+Use the starter repository as the working directory. The source checkout in `.demo/ollama` is reused for every pair. The runner creates temporary clones and opens fresh Codex CLI sessions for you. Install the local Codex plugin first. With an authenticated Codex CLI, run:
 
-**Never keep a secret.** If anything your plugin keeps between sessions holds a secret (an `.env` value, a key, a token), that try scores 0.
+```sh
+python3 -B benchmark/compare.py --backend codex --model gpt-6.2-sol --pairs 3 --output .demo/codex-run-1
+```
 
-## Extensions
-
-Done with the six jobs? Go further with features of your own, and show each one in your video. Extensions don't add points, but if two shortlisted entries are tied, the one with more extensions wins. Some ideas:
-
-- Turn a command that keeps failing into an instruction, not only what the person types.
-- Retire instructions that never matter.
-- Replay a corrected moment with and without an instruction, and keep it only if the outcome changes.
-- Back an instruction with a check, such as a test or a lint rule, where one fits.
-
-## Submission checklist
-
-| Item | What we need |
-|---|---|
-| Repository | This repo with your plugin in `solution/`, pushed to your own public repo. Anyone can install your plugin from it with `/plugin install <name> --marketplace <owner>/<repo>`. |
-| README | Replaces this file: what your plugin does, how to install it, and what it writes where. |
-| Demo video | Up to 3 minutes, screen recording only, on a project of your own. Show something being caught, what your plugin kept and where it went. Host it anywhere (YouTube, Vimeo, Loom) and send the link. |
-| Work log | `.worklog/`, kept by your Claude as you work. `CLAUDE.md` sets it up; you don't write it by hand. Keep the Work log section of `CLAUDE.md` as it came. |
-| Git history | Keep it as it is: don't squash, rebase or force-push. |
-
-We score your repo's main branch as it stands at the submission deadline.
-
-Run `./check` and fix every FAIL before you submit. Submit your entry in the hackathons app.
-
-## Rules reminder
-
-- Solo.
-- Claude Code only: we run your plugin in Claude Code, on our account.
-- No client code or client data in your repo, your video or your examples.
-- Plain code: no obfuscation, and explain any network call in your README. We read every entry before we run it.
-- Your plugin may edit `CLAUDE.md`. In the final round, the person accepts every change your plugin proposes.
-- Your first commit comes after kick-off. Public templates and libraries are fine; your own earlier code isn't, unless it's a public plugin or skill you wrote that other people already use.
-- Deadline: Wed 9 Dec, 09:00 CET. Results come on Mon 14 Dec, 12:00 CET.
+Choose a new output directory for each run. Three pairs use twelve model turns. Both arms ignore user config and disable Codex memories. The baseline disables plugins, and the treatment configures the local project-memory marketplace. In this experiment Codex receives the convention during a documentation edit. The recall question in the next process uses ordinary language. `summary.md` compares exact recall, response time, and tokens. `turns.csv` includes the cost of the teaching edit. Codex reports cached input within total input, so the runner subtracts cached reads to calculate uncached input. Report the model and number of pairs alongside results.

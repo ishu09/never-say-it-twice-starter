@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project memory · Decision graph</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111917;color:#eef6e9;font:16px system-ui,sans-serif}
+header,main{max-width:1440px;margin:auto;padding:26px 4vw}header{border-bottom:1px solid #36443b;display:flex;align-items:center;gap:12px}
+header b{font-size:19px}header span{margin-left:auto;color:#b5c5b9}h1{font:clamp(34px,5vw,62px) Georgia,serif;margin:8px 0 22px;letter-spacing:-.04em}
+.layout{display:grid;grid-template-columns: minmax(210px,25%) 1fr;border:1px solid #415348;border-radius:14px;overflow:hidden}
+aside{background:#1b2822;padding:18px;border-right:1px solid #415348}input,select,button{font:inherit;color:inherit}
+input,select{width:100%;margin:4px 0 12px;padding:8px;background:#132019;border:1px solid #576d5e;border-radius:5px}
+label,small{font-size:13px;color:#b6c8b7}button{display:block;width:100%;background:transparent;text-align:left;border:0;border-bottom:1px solid #34463a;padding:12px 6px;cursor:pointer}
+button[aria-pressed=true]{color:#ccff92;background:#2c4030}button small{display:block}
+article{min-width:0;background:#14211a}.scene{overflow:auto}svg{display:block;width:100%;min-width:530px}footer{padding:18px 26px;border-top:1px solid #34463a;line-height:1.55}footer p{margin:4px 0;overflow-wrap:anywhere}
+text{font-family:system-ui,sans-serif}#list{max-height:54vh;overflow:auto}@media(max-width:720px){.layout{grid-template-columns:1fr}#list{max-height:160px}header,main{padding:16px}}
+</style>
+<header><b>Project memory</b><span id="project"></span></header><main><h1>Decision graph</h1>
+<div class="layout"><aside><label>Find a decision<input id="search" placeholder="Actor, role, scope, topic…"></label>
+<label>Lifecycle<select id="state"><option>All states</option><option>active</option><option>expired</option><option>retired</option><option>stale</option></select></label><div id="list"></div></aside>
+<article><div class="scene"><svg viewBox="0 0 780 495" aria-label="Relationships of selected decision" role="img"></svg></div><footer aria-live="polite"></footer></article></div></main>
+<script type="application/json" id="data">/*GRAPH_DATA*/</script><script>
+const graph=JSON.parse(document.querySelector('#data').textContent), $=s=>document.querySelector(s);
+const nodes=new Map(graph.nodes.map(n=>[n.id,n])), decisions=graph.nodes.filter(n=>n.type==='decision');
+$('#project').textContent=graph.project+'  /  '+decisions.length+' decisions';
+let selected=decisions.find(d=>d.state==="active" && neighbors(d).some(x=>x.edge.role))?.id;
+function neighbors(d){return graph.edges.filter(e=>e.from===d.id||e.to===d.id).map(e=>({edge:e,node:nodes.get(e.from===d.id?e.to:e.from)}))}
+function element(tag,attrs={},content=''){let e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);e.textContent=content;return e}
+function draw(d){const svg=$('svg'),footer=$('footer');svg.replaceChildren();footer.replaceChildren();
+ if(!d){footer.textContent='No matching decisions.';return}
+ const items=neighbors(d),cx=390,height=Math.max(495,Math.ceil(items.length/2)*83+40);svg.setAttribute('viewBox','0 0 780 '+height);
+ const mid=height/2;
+ function box(x,y,w,title,label,center){const g=element('g');g.append(element('rect',{x:x-w/2,y:y-29,width:w,height:58,rx:9,fill:center?'#d2f8a9':'#24362b',stroke:center?'#d2f8a9':'#58715d'}));g.append(element('text',{x,y:y-6,'text-anchor':'middle',fill:center?'#354b30':'#b0c9ae','font-size':11},title.toUpperCase()));g.append(element('text',{x,y:y+14,'text-anchor':'middle',fill:center?'#172819':'#edf5e6','font-size':14},label.length>24?label.slice(0,23)+'…':label));g.append(element('title',{},label));svg.append(g)}
+ items.forEach(({edge,node},i)=>{const side=i%2,x=side?650:130,count=Math.ceil((items.length-side)/2),y=(Math.floor(i/2)+.5)*height/count;
+ svg.prepend(element('line',{x1:cx,y1:mid,x2:x,y2:y,stroke:'#63826b','stroke-width':1.5}));box(x,y,218,edge.relation.replaceAll('_',' '),node.type==='project'?graph.project:node.label,false)});
+ box(cx,mid,220,d.state+' decision',d.topic,true);
+ function line(label,txt){let p=document.createElement('p'),b=document.createElement('strong');b.textContent=label+'  ';p.append(b,document.createTextNode(txt));footer.append(p)}
+ line('Decision',d.label);line('Why',d.why);for(const {edge,node} of items)line(edge.relation.replaceAll('_',' '), (node.type==='project'?graph.project:node.label)+(edge.role?' · '+edge.role:''))
+}
+function render(){const q=$('#search').value.toLowerCase(),state=$('#state').value;
+ const hits=decisions.filter(d=>(state==='All states'||state===d.state)&&[d.label,d.topic,d.why,...neighbors(d).flatMap(x=>[x.node.label,x.edge.role||''])].join(' ').toLowerCase().includes(q));
+ if(!hits.some(d=>d.id===selected))selected=hits[0]?.id;$('#list').replaceChildren();for(const d of hits){const b=document.createElement('button');b.textContent=d.label;b.setAttribute('aria-pressed',String(selected===d.id));let sm=document.createElement('small');sm.textContent=d.topic+' · '+d.state;b.append(sm);b.onclick=()=>{selected=d.id;render()};$('#list').append(b)}draw(hits.find(d=>d.id===selected))}
+$('#search').oninput=render;$('#state').onchange=render;render();
+</script></html>
